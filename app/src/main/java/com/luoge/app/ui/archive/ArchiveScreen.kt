@@ -1,0 +1,217 @@
+package com.luoge.app.ui.archive
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.luoge.app.data.local.TaskEntity
+import com.luoge.app.model.Quadrant
+import com.luoge.app.ui.LuogeViewModel
+import com.luoge.app.ui.components.LuogeTopBar
+import com.luoge.app.ui.components.color
+import com.luoge.app.ui.displayName
+import com.luoge.app.ui.theme.Border
+import com.luoge.app.ui.theme.Danger
+import com.luoge.app.ui.theme.Surface
+import com.luoge.app.ui.theme.Success
+import com.luoge.app.ui.theme.TextPrimary
+import com.luoge.app.ui.theme.TextSecondary
+import com.luoge.app.ui.theme.TextTertiary
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private data class ArchivedRow(
+    val task: TaskEntity,
+    val group: String,
+    val time: String,
+)
+
+@Composable
+fun ArchiveScreen(
+    viewModel: LuogeViewModel,
+    onBack: () -> Unit,
+) {
+    val archived by viewModel.archivedTasks.collectAsStateWithLifecycle()
+    val rows = remember(archived) { archiveRows(archived) }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Transparent,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            LuogeTopBar(
+                title = "归档箱",
+                subtitle = if (archived.isEmpty()) "做完的事情会留在这里" else "${archived.size} 条已归档",
+                onBack = onBack,
+            )
+
+            if (rows.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("归档箱是空的", color = TextSecondary, fontSize = 15.sp)
+                        Text(
+                            "在任务旁点 ○ 就能把做完的事收进来",
+                            color = TextTertiary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    rows.forEachIndexed { index, row ->
+                        val previousGroup = rows.getOrNull(index - 1)?.group
+                        if (row.group != previousGroup) {
+                            item(key = "header-${row.group}") {
+                                Text(
+                                    text = row.group,
+                                    color = TextTertiary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(
+                                        start = 4.dp,
+                                        top = if (index == 0) 8.dp else 12.dp,
+                                        bottom = 2.dp,
+                                    ),
+                                )
+                            }
+                        }
+                        item(key = row.task.id) {
+                            ArchivedTaskCard(
+                                row = row,
+                                onRestore = { viewModel.restoreArchived(row.task.id) },
+                                onDelete = { viewModel.deleteTask(row.task.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchivedTaskCard(
+    row: ArchivedRow,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val quadrant = Quadrant.fromId(row.task.quadrant)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Surface,
+        shape = RoundedCornerShape(13.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.task.content.displayName(),
+                    color = TextSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    textDecoration = TextDecoration.LineThrough,
+                    maxLines = 2,
+                )
+                Row(
+                    modifier = Modifier.padding(top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(quadrant.color()),
+                    )
+                    Text(
+                        text = "${quadrant.label} · ${row.time}",
+                        color = TextTertiary,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+            TextButton(onClick = onRestore) {
+                Text(
+                    text = "恢复",
+                    color = Success,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            TextButton(onClick = onDelete) {
+                Text(
+                    text = "删除",
+                    color = Danger,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+private fun archiveRows(tasks: List<TaskEntity>): List<ArchivedRow> {
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val yesterday = today.minusDays(1)
+    val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    val dateFormatter = DateTimeFormatter.ofPattern("M月d日")
+
+    return tasks.mapNotNull { task ->
+        val archivedAt = task.archivedAt ?: return@mapNotNull null
+        val moment = Instant.ofEpochMilli(archivedAt).atZone(zone)
+        val date = moment.toLocalDate()
+        val group = when {
+            date == today -> "今天"
+            date == yesterday -> "昨天"
+            date.year == today.year -> date.format(dateFormatter)
+            else -> "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+        }
+        ArchivedRow(task, group, moment.format(timeFormatter))
+    }
+}

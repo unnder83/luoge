@@ -32,3 +32,6 @@ keystore.properties
 *.log
 .DS_Store
 Thumbs.db
+
+# Local verification captures
+artifacts/
