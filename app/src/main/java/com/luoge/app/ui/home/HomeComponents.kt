@@ -36,10 +36,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +100,8 @@ import java.util.Locale
 
 @Composable
 internal fun HomeTopBar(
+    archivedCount: Int,
+    onOpenArchive: () -> Unit,
 ) {
     val dateText = remember {
         LocalDateTime.now().format(
@@ -124,6 +129,46 @@ internal fun HomeTopBar(
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
             )
+        }
+        Box(
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .clickable(role = Role.Button, onClick = onOpenArchive)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "▣",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "归档",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (archivedCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Surface3)
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = archivedCount.toString(),
+                            color = TextPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -170,7 +215,7 @@ internal fun QuickPoolDock(
                         .weight(1f),
                 )
                 Text(
-                    text = "点象限或今日待办放入",
+                    text = "点象限或待办区放入",
                     color = TextSecondary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 8.dp),
@@ -264,8 +309,11 @@ internal fun QuickPoolPanel(
     selectedCategoryId: Long,
     shortcuts: List<ShortcutItemEntity>,
     lockedDestination: TaskDestination?,
+    deleteMode: Boolean,
     onSelectCategory: (Long) -> Unit,
     onOpenManager: () -> Unit,
+    onToggleDeleteMode: () -> Unit,
+    onDeleteShortcut: (Long) -> Unit,
     onShortcutClick: (ShortcutItemEntity) -> Unit,
     onShortcutDragStart: (ShortcutItemEntity, Offset) -> Unit,
     onShortcutDrag: (Offset) -> Unit,
@@ -295,7 +343,7 @@ internal fun QuickPoolPanel(
                     }
                     val targetLabel = when (lockedDestination) {
                         is TaskDestination.Quadrant -> lockedDestination.quadrant.label
-                        TaskDestination.Today -> "今日待办"
+                        TaskDestination.Today -> "待办区"
                     }
                     Box(
                         Modifier
@@ -321,10 +369,30 @@ internal fun QuickPoolPanel(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "点一下再选象限 · 长按直接拖",
-                        color = TextTertiary,
+                        text = if (deleteMode) {
+                            "点词条上的 × 直接移除"
+                        } else {
+                            "点选或长按拖拽"
+                        },
+                        color = if (deleteMode) Danger else TextTertiary,
                         fontSize = 10.sp,
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(end = 5.dp)
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (deleteMode) Danger.copy(alpha = 0.2f) else Surface2)
+                        .clickable(role = Role.Button, onClick = onToggleDeleteMode),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = if (deleteMode) "退出移除模式" else "移除快捷项目",
+                        tint = Danger,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Box(
@@ -412,7 +480,9 @@ internal fun QuickPoolPanel(
                         items(shortcuts, key = { it.id }) { item ->
                             ShortcutChip(
                                 item = item,
+                                deleteMode = deleteMode,
                                 onClick = { onShortcutClick(item) },
+                                onDelete = { onDeleteShortcut(item.id) },
                                 onDragStart = { onShortcutDragStart(item, it) },
                                 onDrag = onShortcutDrag,
                                 onDragEnd = onShortcutDragEnd,
@@ -530,7 +600,9 @@ internal fun QuickPoolPanel(
 @Composable
 private fun ShortcutChip(
     item: ShortcutItemEntity,
+    deleteMode: Boolean,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
     onDragStart: (Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
@@ -542,24 +614,34 @@ private fun ShortcutChip(
             .fillMaxWidth()
             .heightIn(min = 38.dp)
             .onGloballyPositioned { coordinates = it }
-            .pointerInput(item.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { local ->
-                        val root = coordinates?.localToRoot(local) ?: Offset.Zero
-                        onDragStart(root)
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        onDrag(amount)
-                    },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel,
-                )
-            }
-            .clickable(onClick = onClick),
-        color = Surface2,
+            .then(
+                if (deleteMode) {
+                    Modifier
+                } else {
+                    Modifier
+                        .pointerInput(item.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { local ->
+                                    val root = coordinates?.localToRoot(local) ?: Offset.Zero
+                                    onDragStart(root)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    onDrag(amount)
+                                },
+                                onDragEnd = onDragEnd,
+                                onDragCancel = onDragCancel,
+                            )
+                        }
+                        .clickable(onClick = onClick)
+                },
+            ),
+        color = if (deleteMode) Danger.copy(alpha = 0.08f) else Surface2,
         shape = RoundedCornerShape(9.dp),
-        border = BorderStroke(1.dp, Border),
+        border = BorderStroke(
+            1.dp,
+            if (deleteMode) Danger.copy(alpha = 0.24f) else Border,
+        ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
@@ -575,7 +657,23 @@ private fun ShortcutChip(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (item.useCount > 0) {
+            if (deleteMode) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onDelete),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "×",
+                        color = Danger,
+                        fontSize = 16.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else if (item.useCount > 0) {
                 Text(
                     text = item.useCount.toString(),
                     color = TextTertiary,
@@ -777,48 +875,57 @@ private fun QuadrantCard(
                     }
                 }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 5.dp, end = 5.dp, bottom = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    items(tasks, key = { it.id }) { task ->
-                        SwipeableTaskCard(
-                            itemId = task.id,
-                            content = task.content,
-                            archived = false,
-                            compact = false,
-                            revealed = revealedTaskId == task.id,
-                            onRevealChange = { open ->
-                                onReveal(if (open) task.id else null)
-                            },
-                            onEdit = { onEditTask(task.id) },
-                            onArchive = { onArchiveTask(task.id) },
-                            onDelete = { onDeleteTask(task.id) },
-                            onDragStart = { onTaskDragStart(task, it) },
-                            onDrag = onTaskDrag,
-                            onDragEnd = onTaskDragEnd,
-                            onDragCancel = onTaskDragCancel,
+                if (tasks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(start = 5.dp, end = 5.dp, bottom = 7.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClick = onAdd),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "点此添加",
+                            color = TextTertiary,
+                            fontSize = 10.5.sp,
                         )
                     }
-                    item(key = "blank-${quadrant.id}") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = if (tasks.isEmpty()) 96.dp else 44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onAdd),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (tasks.isEmpty()) {
-                                Text(
-                                    text = "点此添加",
-                                    color = TextTertiary,
-                                    fontSize = 10.5.sp,
-                                )
-                            }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 5.dp, end = 5.dp, bottom = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        items(tasks, key = { it.id }) { task ->
+                            SwipeableTaskCard(
+                                itemId = task.id,
+                                content = task.content,
+                                archived = false,
+                                compact = false,
+                                revealed = revealedTaskId == task.id,
+                                onRevealChange = { open ->
+                                    onReveal(if (open) task.id else null)
+                                },
+                                onEdit = { onEditTask(task.id) },
+                                onArchive = { onArchiveTask(task.id) },
+                                onDelete = { onDeleteTask(task.id) },
+                                onDragStart = { onTaskDragStart(task, it) },
+                                onDrag = onTaskDrag,
+                                onDragEnd = onTaskDragEnd,
+                                onDragCancel = onTaskDragCancel,
+                            )
+                        }
+                        item(key = "blank-${quadrant.id}") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Button, onClick = onAdd),
+                            )
                         }
                     }
                 }

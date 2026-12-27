@@ -82,11 +82,14 @@ fun HomeScreen(
     viewModel: LuogeViewModel,
     onOpenTask: (Long) -> Unit,
     onOpenDailyTask: (Long) -> Unit,
+    onOpenArchive: () -> Unit,
     onOpenShortcuts: () -> Unit,
 ) {
     val tasks by viewModel.activeTasks.collectAsStateWithLifecycle()
+    val archivedTasks by viewModel.archivedTasks.collectAsStateWithLifecycle()
     val dailyTasks by viewModel.dailyTasks.collectAsStateWithLifecycle()
-    val todayKey by viewModel.todayKey.collectAsStateWithLifecycle()
+    val actualTodayKey by viewModel.todayKey.collectAsStateWithLifecycle()
+    val selectedDayKey by viewModel.selectedDayKey.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val allShortcuts by viewModel.allShortcuts.collectAsStateWithLifecycle()
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsStateWithLifecycle()
@@ -106,6 +109,7 @@ fun HomeScreen(
     var lockedTargetCode by rememberSaveable { mutableStateOf<Int?>(null) }
     var revealedTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
     var revealedDailyTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var shortcutDeleteMode by rememberSaveable { mutableStateOf(false) }
     var dragSession by remember { mutableStateOf<DragSession?>(null) }
     val quadrantBounds = remember { mutableStateMapOf<Int, Rect>() }
     val todayBounds = remember { mutableStateOf(Rect.Zero) }
@@ -161,7 +165,10 @@ fun HomeScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                HomeTopBar()
+                HomeTopBar(
+                    archivedCount = archivedTasks.size,
+                    onOpenArchive = onOpenArchive,
+                )
 
                 Box(
                     modifier = Modifier
@@ -176,11 +183,13 @@ fun HomeScreen(
                             onOpen = {
                                 revealedTaskId = null
                                 revealedDailyTaskId = null
+                                shortcutDeleteMode = false
                                 lockedTargetCode = null
                                 poolExpanded = true
                             },
                             onClose = {
                                 poolExpanded = false
+                                shortcutDeleteMode = false
                                 lockedTargetCode = null
                             },
                             onCancelPending = viewModel::cancelPendingPlacement,
@@ -239,7 +248,8 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp)
                                 .padding(bottom = 4.dp),
-                            dayKey = todayKey,
+                            selectedDayKey = selectedDayKey,
+                            actualTodayKey = actualTodayKey,
                             tasks = dailyTasks,
                             revealedTaskId = revealedDailyTaskId,
                             placementMode = pendingPlacement != null,
@@ -249,6 +259,9 @@ fun HomeScreen(
                                 revealedDailyTaskId = it
                                 if (it != null) revealedTaskId = null
                             },
+                            onPreviousDay = { viewModel.shiftSelectedDay(-1) },
+                            onNextDay = { viewModel.shiftSelectedDay(1) },
+                            onReturnToday = viewModel::selectToday,
                             onAdd = {
                                 revealedTaskId = null
                                 revealedDailyTaskId = null
@@ -272,6 +285,7 @@ fun HomeScreen(
                                 .background(Color.Black.copy(alpha = 0.48f))
                                 .clickable(enabled = dragSession == null) {
                                     poolExpanded = false
+                                    shortcutDeleteMode = false
                                     lockedTargetCode = null
                                 },
                         )
@@ -286,6 +300,7 @@ fun HomeScreen(
                             selectedCategoryId = selectedCategoryId,
                             shortcuts = shortcuts,
                             lockedDestination = lockedDestination,
+                            deleteMode = shortcutDeleteMode,
                             onSelectCategory = {
                                 revealedTaskId = null
                                 revealedDailyTaskId = null
@@ -293,9 +308,16 @@ fun HomeScreen(
                             },
                             onOpenManager = {
                                 poolExpanded = false
+                                shortcutDeleteMode = false
                                 lockedTargetCode = null
                                 onOpenShortcuts()
                             },
+                            onToggleDeleteMode = {
+                                shortcutDeleteMode = !shortcutDeleteMode
+                                revealedTaskId = null
+                                revealedDailyTaskId = null
+                            },
+                            onDeleteShortcut = viewModel::deleteShortcut,
                             onShortcutClick = { item ->
                                 revealedTaskId = null
                                 revealedDailyTaskId = null

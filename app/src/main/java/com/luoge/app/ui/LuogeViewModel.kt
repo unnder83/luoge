@@ -77,7 +77,10 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
     private val _todayKey = MutableStateFlow(LocalDate.now().toString())
     val todayKey: StateFlow<String> = _todayKey.asStateFlow()
 
-    val dailyTasks: StateFlow<List<DailyTaskEntity>> = _todayKey
+    private val _selectedDayKey = MutableStateFlow(_todayKey.value)
+    val selectedDayKey: StateFlow<String> = _selectedDayKey.asStateFlow()
+
+    val dailyTasks: StateFlow<List<DailyTaskEntity>> = _selectedDayKey
         .flatMapLatest { repository.dailyTasks(it) }
         .stateIn(
             scope = viewModelScope,
@@ -129,7 +132,14 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (true) {
                 delay(30_000)
-                _todayKey.value = LocalDate.now().toString()
+                val newToday = LocalDate.now().toString()
+                val previousToday = _todayKey.value
+                if (newToday != previousToday) {
+                    if (_selectedDayKey.value == previousToday) {
+                        _selectedDayKey.value = newToday
+                    }
+                    _todayKey.value = newToday
+                }
             }
         }
     }
@@ -141,6 +151,21 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseCategory(categoryId: Long) {
         _selectedCategoryId.value = categoryId
         repository.selectedCategoryId = categoryId
+    }
+
+    fun selectDay(rawDayKey: String) {
+        val normalized = runCatching { LocalDate.parse(rawDayKey).toString() }.getOrNull() ?: return
+        _selectedDayKey.value = normalized
+    }
+
+    fun shiftSelectedDay(days: Long) {
+        _selectedDayKey.value = LocalDate.parse(_selectedDayKey.value)
+            .plusDays(days)
+            .toString()
+    }
+
+    fun selectToday() {
+        _selectedDayKey.value = _todayKey.value
     }
 
     fun addShortcutToDestination(item: ShortcutItemEntity, destination: TaskDestination) {
@@ -204,7 +229,7 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.addDailyTask(
                 rawContent = content,
-                dayKey = _todayKey.value,
+                dayKey = _selectedDayKey.value,
             )
         }
     }
@@ -397,7 +422,7 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
             )
             TaskDestination.Today -> repository.addDailyTask(
                 rawContent = content,
-                dayKey = _todayKey.value,
+                dayKey = _selectedDayKey.value,
                 shortcutId = shortcutId,
                 saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
             )

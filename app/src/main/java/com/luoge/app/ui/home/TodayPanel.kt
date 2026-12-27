@@ -52,13 +52,17 @@ import java.util.Locale
 @Composable
 internal fun TodayPanel(
     modifier: Modifier,
-    dayKey: String,
+    selectedDayKey: String,
+    actualTodayKey: String,
     tasks: List<DailyTaskEntity>,
     revealedTaskId: Long?,
     placementMode: Boolean,
     isDropTarget: Boolean,
     onBounds: (Rect) -> Unit,
     onReveal: (Long?) -> Unit,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onReturnToday: () -> Unit,
     onAdd: () -> Unit,
     onPlacePending: () -> Unit,
     onEditTask: (Long) -> Unit,
@@ -76,12 +80,30 @@ internal fun TodayPanel(
     } else {
         Surface
     }
-    val dateLabel = remember(dayKey) {
-        runCatching {
-            LocalDate.parse(dayKey).format(
-                DateTimeFormatter.ofPattern("M月d日 EEE", Locale.CHINA),
-            )
-        }.getOrDefault(dayKey)
+    val selectedDate = remember(selectedDayKey) {
+        runCatching { LocalDate.parse(selectedDayKey) }.getOrNull()
+    }
+    val todayDate = remember(actualTodayKey) {
+        runCatching { LocalDate.parse(actualTodayKey) }.getOrNull()
+    }
+    val dateLabel = remember(selectedDate, todayDate) {
+        selectedDate?.let { date ->
+            val pattern = if (todayDate?.year == date.year) "M月d日 EEE" else "yyyy年M月d日 EEE"
+            date.format(DateTimeFormatter.ofPattern(pattern, Locale.CHINA))
+        } ?: selectedDayKey
+    }
+    val dayDelta = remember(selectedDate, todayDate) {
+        if (selectedDate != null && todayDate != null) {
+            java.time.temporal.ChronoUnit.DAYS.between(todayDate, selectedDate)
+        } else {
+            0L
+        }
+    }
+    val panelTitle = when (dayDelta) {
+        0L -> "今日待办"
+        1L -> "明日待办"
+        -1L -> "昨日待办"
+        else -> if (dayDelta > 0) "未来待办" else "历史待办"
     }
     val listState = rememberLazyListState()
     val topTaskId = tasks.firstOrNull()?.id
@@ -92,7 +114,7 @@ internal fun TodayPanel(
 
     Surface(
         modifier = modifier
-            .height(128.dp)
+            .height(184.dp)
             .onGloballyPositioned { onBounds(it.boundsInRoot()) },
         color = panelColor,
         shape = RoundedCornerShape(16.dp),
@@ -115,7 +137,7 @@ internal fun TodayPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(34.dp)
+                        .height(39.dp)
                         .padding(start = 9.dp, end = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -126,7 +148,7 @@ internal fun TodayPanel(
                             .background(TodayAccent),
                     )
                     Text(
-                        text = "今日待办",
+                        text = panelTitle,
                         color = TextPrimary,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -151,7 +173,7 @@ internal fun TodayPanel(
                     Spacer(Modifier.weight(1f))
                     if (isDropTarget) {
                         Text(
-                            text = "松手加入今日",
+                            text = "松手加入",
                             color = TextPrimary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
@@ -161,12 +183,17 @@ internal fun TodayPanel(
                                 .background(TodayAccent.copy(alpha = 0.22f))
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
-                    } else if (tasks.any { it.archivedAt != null }) {
+                    } else if (dayDelta != 0L) {
                         Text(
-                            text = "点已归档圆圈可恢复",
-                            color = TextTertiary,
-                            fontSize = 9.sp,
-                            modifier = Modifier.padding(end = 6.dp),
+                            text = "回今天",
+                            color = TodayAccent,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(end = 5.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button, onClick = onReturnToday)
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                         )
                     }
                     Box(
@@ -185,6 +212,49 @@ internal fun TodayPanel(
                     }
                 }
 
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 7.dp)
+                        .height(34.dp),
+                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.035f),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clickable(role = Role.Button, onClick = onPreviousDay),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "‹ 前一天",
+                                color = TextSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clickable(role = Role.Button, onClick = onNextDay),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "后一天 ›",
+                                color = TextSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+
                 if (tasks.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -194,7 +264,11 @@ internal fun TodayPanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "把快捷池项目拖到这里，或点右上角 ＋",
+                            text = when {
+                                dayDelta == 0L -> "把快捷池项目拖到这里，或点右上角 ＋"
+                                dayDelta > 0L -> "这一天还没有待办，点右上角 ＋ 提前写入"
+                                else -> "这一天没有留下待办，点右上角 ＋ 仍可补记"
+                            },
                             color = TextTertiary,
                             fontSize = 10.sp,
                         )
