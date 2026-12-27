@@ -1,5 +1,6 @@
 package com.luoge.app.ui.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -36,13 +37,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luoge.app.data.local.ShortcutItemEntity
-import com.luoge.app.data.local.TaskEntity
 import com.luoge.app.model.Quadrant
+import com.luoge.app.model.TaskDestination
 import com.luoge.app.ui.LuogeViewModel
 import com.luoge.app.ui.PendingPlacement
 import com.luoge.app.ui.theme.Surface2
 import com.luoge.app.ui.theme.TextPrimary
-import com.luoge.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 private enum class DragKind {
@@ -50,9 +50,16 @@ private enum class DragKind {
     Shortcut,
 }
 
+private sealed interface DropTarget {
+    data class Zone(val quadrant: Quadrant) : DropTarget
+
+    data object Today : DropTarget
+}
+
 private data class DragSession(
     val kind: DragKind,
     val text: String,
+    val sourceContent: String? = null,
     val taskId: Long? = null,
     val shortcut: ShortcutItemEntity? = null,
     val start: Offset,
@@ -61,19 +68,29 @@ private data class DragSession(
     val current: Offset get() = start + delta
 }
 
+private const val TODAY_TARGET_CODE = 4
+
+private fun Int.toDestination(): TaskDestination =
+    if (this == TODAY_TARGET_CODE) {
+        TaskDestination.Today
+    } else {
+        TaskDestination.Quadrant(Quadrant.fromId(this))
+    }
+
 @Composable
 fun HomeScreen(
     viewModel: LuogeViewModel,
     onOpenTask: (Long) -> Unit,
-    onOpenArchive: () -> Unit,
+    onOpenDailyTask: (Long) -> Unit,
     onOpenShortcuts: () -> Unit,
 ) {
     val tasks by viewModel.activeTasks.collectAsStateWithLifecycle()
+    val dailyTasks by viewModel.dailyTasks.collectAsStateWithLifecycle()
+    val todayKey by viewModel.todayKey.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val allShortcuts by viewModel.allShortcuts.collectAsStateWithLifecycle()
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsStateWithLifecycle()
     val pendingPlacement by viewModel.pendingPlacement.collectAsStateWithLifecycle()
-    val archivedCount by viewModel.archivedTasks.collectAsStateWithLifecycle()
 
     val selectedCategory = categories.firstOrNull { it.id == selectedCategoryId }
     val shortcuts = remember(allShortcuts, selectedCategoryId) {
@@ -86,26 +103,54 @@ fun HomeScreen(
     }
 
     var poolExpanded by rememberSaveable { mutableStateOf(false) }
-    var lockedQuadrantId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var lockedTargetCode by rememberSaveable { mutableStateOf<Int?>(null) }
     var revealedTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var revealedDailyTaskId by rememberSaveable { mutableStateOf<Long?>(null) }
     var dragSession by remember { mutableStateOf<DragSession?>(null) }
     val quadrantBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val todayBounds = remember { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
 
-    fun targetQuadrant(session: DragSession?): Quadrant? {
+    val lockedDestination = lockedTargetCode?.toDestination()
+
+    fun dropTarget(session: DragSession?): DropTarget? {
         val point = session?.current ?: return null
-        val id = quadrantBounds.entries.firstOrNull { it.value.contains(point) }?.key ?: return null
-        return Quadrant.fromId(id)
+        if (todayBounds.value.contains(point)) return DropTarget.Today
+        val quadrantId = quadrantBounds.entries
+            .firstOrNull { it.value.contains(point) }
+            ?.key
+            ?: return null
+        return DropTarget.Zone(Quadrant.fromId(quadrantId))
+    }
+
+    fun clearDrag() {
+        dragSession = null
     }
 
     fun finishDrag() {
         val session = dragSession ?: return
-        val target = targetQuadrant(session)
+        val target = dropTarget(session)
         dragSession = null
         if (target == null) return
-        when (session.kind) {
-            DragKind.Task -> session.taskId?.let { viewModel.moveTask(it, target) }
-            DragKind.Shortcut -> session.shortcut?.let { viewModel.addShortcutToQuadrant(it, target) }
+
+        when (target) {
+            DropTarget.Today -> when (session.kind) {
+                DragKind.Task -> session.sourceContent?.let(viewModel::copyTaskToToday)
+                DragKind.Shortcut -> session.shortcut?.let {
+                    viewModel.addShortcutToDestination(it, TaskDestination.Today)
+                }
+            }
+            is DropTarget.Zone -> when (session.kind) {
+                DragKind.Task -> session.taskId?.let {
+                    viewModel.moveTask(it, target.quadrant)
+                }
+                DragKind.Shortcut -> session.shortcut?.let {
+                    viewModel.addShortcutToDestination(
+                        it,
+                        TaskDestination.Quadrant(target.quadrant),
+                    )
+                }
+            }
         }
     }
 
@@ -116,10 +161,7 @@ fun HomeScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                HomeTopBar(
-                    archivedCount = archivedCount.size,
-                    onOpenArchive = onOpenArchive,
-                )
+                HomeTopBar()
 
                 Box(
                     modifier = Modifier
@@ -133,48 +175,92 @@ fun HomeScreen(
                             selectedCategoryName = selectedCategory?.name ?: "快捷池",
                             onOpen = {
                                 revealedTaskId = null
-                                lockedQuadrantId = null
+                                revealedDailyTaskId = null
+                                lockedTargetCode = null
                                 poolExpanded = true
                             },
                             onClose = {
                                 poolExpanded = false
-                                lockedQuadrantId = null
+                                lockedTargetCode = null
                             },
                             onCancelPending = viewModel::cancelPendingPlacement,
                         )
 
-                        QuadrantMatrix(
-                            groupedTasks = groupedTasks,
-                            revealedTaskId = revealedTaskId,
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            QuadrantMatrix(
+                                groupedTasks = groupedTasks,
+                                revealedTaskId = revealedTaskId,
+                                placementMode = pendingPlacement != null,
+                                dragTarget = (dropTarget(dragSession) as? DropTarget.Zone)?.quadrant,
+                                quadrantBounds = quadrantBounds,
+                                onReveal = {
+                                    revealedTaskId = it
+                                    if (it != null) revealedDailyTaskId = null
+                                },
+                                onAddToQuadrant = { quadrant ->
+                                    revealedTaskId = null
+                                    revealedDailyTaskId = null
+                                    lockedTargetCode = quadrant.id
+                                    poolExpanded = true
+                                },
+                                onPlacePending = { quadrant ->
+                                    viewModel.placePending(TaskDestination.Quadrant(quadrant))
+                                },
+                                onEditTask = onOpenTask,
+                                onArchiveTask = viewModel::archiveTask,
+                                onDeleteTask = viewModel::deleteTask,
+                                onTaskDragStart = { task, rootPosition ->
+                                    revealedTaskId = null
+                                    revealedDailyTaskId = null
+                                    dragSession = DragSession(
+                                        kind = DragKind.Task,
+                                        text = task.content.ifBlank { "未命名事项" },
+                                        sourceContent = task.content,
+                                        taskId = task.id,
+                                        start = rootPosition,
+                                    )
+                                },
+                                onTaskDrag = { amount ->
+                                    dragSession = dragSession?.let {
+                                        it.copy(delta = it.delta + amount)
+                                    }
+                                },
+                                onTaskDragEnd = ::finishDrag,
+                                onTaskDragCancel = ::clearDrag,
+                            )
+                        }
+
+                        TodayPanel(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .padding(bottom = 4.dp),
+                            dayKey = todayKey,
+                            tasks = dailyTasks,
+                            revealedTaskId = revealedDailyTaskId,
                             placementMode = pendingPlacement != null,
-                            dragTarget = targetQuadrant(dragSession),
-                            quadrantBounds = quadrantBounds,
-                            onReveal = { revealedTaskId = it },
-                            onAddToQuadrant = { quadrant ->
+                            isDropTarget = dropTarget(dragSession) == DropTarget.Today,
+                            onBounds = { todayBounds.value = it },
+                            onReveal = {
+                                revealedDailyTaskId = it
+                                if (it != null) revealedTaskId = null
+                            },
+                            onAdd = {
                                 revealedTaskId = null
-                                lockedQuadrantId = quadrant.id
+                                revealedDailyTaskId = null
+                                lockedTargetCode = TODAY_TARGET_CODE
                                 poolExpanded = true
                             },
-                            onPlacePending = { quadrant ->
-                                viewModel.placePending(quadrant)
+                            onPlacePending = {
+                                viewModel.placePending(TaskDestination.Today)
                             },
-                            onEditTask = onOpenTask,
-                            onArchiveTask = viewModel::archiveTask,
-                            onDeleteTask = viewModel::deleteTask,
-                            onTaskDragStart = { task, rootPosition ->
-                                revealedTaskId = null
-                                dragSession = DragSession(
-                                    kind = DragKind.Task,
-                                    text = task.content.ifBlank { "未命名事项" },
-                                    taskId = task.id,
-                                    start = rootPosition,
-                                )
-                            },
-                            onTaskDrag = { amount ->
-                                dragSession = dragSession?.let { it.copy(delta = it.delta + amount) }
-                            },
-                            onTaskDragEnd = ::finishDrag,
-                            onTaskDragCancel = { dragSession = null },
+                            onEditTask = onOpenDailyTask,
+                            onArchiveTask = viewModel::toggleDailyArchive,
+                            onDeleteTask = viewModel::deleteDailyTask,
                         )
                     }
 
@@ -186,7 +272,7 @@ fun HomeScreen(
                                 .background(Color.Black.copy(alpha = 0.48f))
                                 .clickable(enabled = dragSession == null) {
                                     poolExpanded = false
-                                    lockedQuadrantId = null
+                                    lockedTargetCode = null
                                 },
                         )
                         QuickPoolPanel(
@@ -194,26 +280,28 @@ fun HomeScreen(
                                 .align(androidx.compose.ui.Alignment.TopCenter)
                                 .padding(top = 46.dp)
                                 .fillMaxWidth()
-                                .fillMaxHeight(0.57f)
+                                .fillMaxHeight(0.55f)
                                 .alpha(if (dragSession?.kind == DragKind.Shortcut) 0.13f else 1f),
                             categories = categories,
                             selectedCategoryId = selectedCategoryId,
                             shortcuts = shortcuts,
-                            lockedQuadrant = lockedQuadrantId?.let(Quadrant::fromId),
+                            lockedDestination = lockedDestination,
                             onSelectCategory = {
                                 revealedTaskId = null
+                                revealedDailyTaskId = null
                                 viewModel.chooseCategory(it)
                             },
                             onOpenManager = {
                                 poolExpanded = false
-                                lockedQuadrantId = null
+                                lockedTargetCode = null
                                 onOpenShortcuts()
                             },
                             onShortcutClick = { item ->
                                 revealedTaskId = null
-                                val locked = lockedQuadrantId?.let(Quadrant::fromId)
-                                if (locked != null) {
-                                    viewModel.addShortcutToQuadrant(item, locked)
+                                revealedDailyTaskId = null
+                                val destination = lockedDestination
+                                if (destination != null) {
+                                    viewModel.addShortcutToDestination(item, destination)
                                 } else {
                                     viewModel.setPendingPlacement(item.name, shortcut = item)
                                     poolExpanded = false
@@ -221,6 +309,7 @@ fun HomeScreen(
                             },
                             onShortcutDragStart = { item, rootPosition ->
                                 revealedTaskId = null
+                                revealedDailyTaskId = null
                                 dragSession = DragSession(
                                     kind = DragKind.Shortcut,
                                     text = item.name,
@@ -229,18 +318,25 @@ fun HomeScreen(
                                 )
                             },
                             onShortcutDrag = { amount ->
-                                dragSession = dragSession?.let { it.copy(delta = it.delta + amount) }
+                                dragSession = dragSession?.let {
+                                    it.copy(delta = it.delta + amount)
+                                }
                             },
                             onShortcutDragEnd = ::finishDrag,
-                            onShortcutDragCancel = { dragSession = null },
+                            onShortcutDragCancel = ::clearDrag,
                             onAddFreeText = { text, saveToCategory ->
                                 revealedTaskId = null
+                                revealedDailyTaskId = null
                                 val categoryId = selectedCategoryId.takeIf {
                                     saveToCategory && it != 0L
                                 }
-                                val locked = lockedQuadrantId?.let(Quadrant::fromId)
-                                if (locked != null) {
-                                    viewModel.addFreeTextToQuadrant(text, locked, categoryId)
+                                val destination = lockedDestination
+                                if (destination != null) {
+                                    viewModel.addFreeTextToDestination(
+                                        content = text,
+                                        destination = destination,
+                                        saveAsShortcutInCategoryId = categoryId,
+                                    )
                                 } else {
                                     viewModel.setPendingPlacement(
                                         content = text,
@@ -265,10 +361,7 @@ fun HomeScreen(
                 color = Surface2,
                 shape = RoundedCornerShape(11.dp),
                 shadowElevation = 10.dp,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    Color.White.copy(alpha = 0.22f),
-                ),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
             ) {
                 Text(
                     text = session.text,

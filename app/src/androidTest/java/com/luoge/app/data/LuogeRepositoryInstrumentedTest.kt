@@ -65,6 +65,10 @@ class LuogeRepositoryInstrumentedTest {
         assertEquals("牛奶", reordered.first().name)
         assertEquals(1, reordered.first().useCount)
         assertNotNull(reordered.first().lastUsedAt)
+
+        val reorderedAcrossAllCategories = repository.allShortcuts.first()
+            .filter { it.categoryId == groceries.id }
+        assertEquals("牛奶", reorderedAcrossAllCategories.first().name)
     }
 
     @Test
@@ -143,6 +147,62 @@ class LuogeRepositoryInstrumentedTest {
         assertEquals(
             1,
             repository.shortcuts(groceries.id).first().single { it.name == "电池" }.useCount,
+        )
+    }
+
+    @Test
+    fun dailyTasksAreIndependentByDayAndArchiveStaysInPlace() = runTest {
+        val groceries = repository.categories.first().first()
+        val egg = repository.shortcuts(groceries.id).first().first { it.name == "鸡蛋" }
+        val today = "2026-12-27"
+        val tomorrow = "2026-12-28"
+
+        val archivedId = repository.addDailyTask(
+            rawContent = egg.name,
+            dayKey = today,
+            shortcutId = egg.id,
+        )!!
+        repository.addDailyTask("带钥匙", today)
+        repository.addDailyTask("明天的任务", tomorrow)
+        repository.addTask("象限任务", Quadrant.ImportantUrgent.id)
+
+        repository.archiveDailyTask(archivedId)
+        val todayTasks = repository.dailyTasks(today).first()
+        val archived = todayTasks.single { it.id == archivedId }
+        assertNotNull(archived.archivedAt)
+        assertEquals(setOf("鸡蛋", "带钥匙"), todayTasks.map { it.content }.toSet())
+        assertEquals(listOf("明天的任务"), repository.dailyTasks(tomorrow).first().map { it.content })
+        assertTrue(repository.activeTasks.first().none { it.content == "鸡蛋" })
+
+        repository.restoreDailyTask(archivedId)
+        assertNull(repository.dailyTasks(today).first().single { it.id == archivedId }.archivedAt)
+
+        val deleted = repository.deleteDailyTask(archivedId)!!
+        repository.reinsertDailyTask(deleted)
+        assertEquals(archivedId, repository.dailyTasks(today).first().first { it.content == "鸡蛋" }.id)
+    }
+
+    @Test
+    fun archivedBinSupportsOneClickClearSelectionClearAndUndo() = runTest {
+        val firstId = repository.addTask("一", Quadrant.ImportantUrgent.id)!!
+        val secondId = repository.addTask("二", Quadrant.ImportantNotUrgent.id)!!
+        val thirdId = repository.addTask("三", Quadrant.Neither.id)!!
+        repository.archiveTask(firstId)
+        repository.archiveTask(secondId)
+        repository.archiveTask(thirdId)
+
+        val selectedDeleted = repository.deleteArchivedTasks(setOf(firstId, thirdId))
+        assertEquals(setOf(firstId, thirdId), selectedDeleted.map { it.id }.toSet())
+        assertEquals(listOf(secondId), repository.archivedTasks.first().map { it.id })
+
+        val allDeleted = repository.deleteAllArchivedTasks()
+        assertEquals(listOf(secondId), allDeleted.map { it.id })
+        assertTrue(repository.archivedTasks.first().isEmpty())
+
+        repository.reinsertTasks(selectedDeleted + allDeleted)
+        assertEquals(
+            setOf(firstId, secondId, thirdId),
+            repository.archivedTasks.first().map { it.id }.toSet(),
         )
     }
 }

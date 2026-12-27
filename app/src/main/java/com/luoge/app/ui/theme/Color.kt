@@ -18,6 +18,7 @@ val QuadrantImportantUrgent = Color(0xFFF87171)
 val QuadrantImportantNotUrgent = Color(0xFF60A5FA)
 val QuadrantUrgentNotImportant = Color(0xFFFBBF24)
 val QuadrantNeither = Color(0xFF94A3B8)
+val TodayAccent = Color(0xFF2DD4BF)
 
 val Success = Color(0xFF34D399)
 val Danger = Color(0xFFFF6B78)

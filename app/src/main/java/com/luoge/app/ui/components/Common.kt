@@ -131,18 +131,19 @@ fun TopBarTextAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = TextSecondary,
+    enabled: Boolean = true,
 ) {
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = tint,
+            color = if (enabled) tint else TextTertiary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )

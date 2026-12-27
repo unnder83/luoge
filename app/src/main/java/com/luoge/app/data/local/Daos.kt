@@ -78,6 +78,54 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT * FROM tasks WHERE archivedAt IS NOT NULL ORDER BY archivedAt DESC, id DESC")
+    suspend fun getArchived(): List<TaskEntity>
+}
+
+@Dao
+interface DailyTaskDao {
+    @Query(
+        """
+        SELECT * FROM daily_tasks
+        WHERE dayKey = :dayKey
+        ORDER BY sortOrder ASC, createdAt DESC, id DESC
+        """,
+    )
+    fun observeForDay(dayKey: String): Flow<List<DailyTaskEntity>>
+
+    @Query("SELECT * FROM daily_tasks WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<DailyTaskEntity?>
+
+    @Query("SELECT * FROM daily_tasks WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DailyTaskEntity?
+
+    @Query("SELECT MIN(sortOrder) FROM daily_tasks WHERE dayKey = :dayKey")
+    suspend fun minimumSortOrder(dayKey: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(task: DailyTaskEntity): Long
+
+    @Query(
+        """
+        UPDATE daily_tasks
+        SET content = :content, updatedAt = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateContent(id: Long, content: String, updatedAt: Long)
+
+    @Query(
+        """
+        UPDATE daily_tasks
+        SET archivedAt = :archivedAt, updatedAt = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateArchivedAt(id: Long, archivedAt: Long?, updatedAt: Long)
+
+    @Query("DELETE FROM daily_tasks WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao
@@ -126,7 +174,18 @@ interface ShortcutDao {
     )
     fun observeForCategory(categoryId: Long): Flow<List<ShortcutItemEntity>>
 
-    @Query("SELECT * FROM shortcut_items ORDER BY categoryId ASC, id ASC")
+    @Query(
+        """
+        SELECT * FROM shortcut_items
+        ORDER BY
+            categoryId ASC,
+            useCount DESC,
+            CASE WHEN lastUsedAt IS NULL THEN 1 ELSE 0 END ASC,
+            lastUsedAt DESC,
+            createdAt ASC,
+            id ASC
+        """,
+    )
     fun observeAll(): Flow<List<ShortcutItemEntity>>
 
     @Query("SELECT * FROM shortcut_items WHERE id = :id LIMIT 1")

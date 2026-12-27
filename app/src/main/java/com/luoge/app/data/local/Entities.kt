@@ -25,6 +25,24 @@ data class TaskEntity(
 )
 
 @Entity(
+    tableName = "daily_tasks",
+    indices = [
+        Index(value = ["dayKey"]),
+        Index(value = ["archivedAt"]),
+    ],
+)
+data class DailyTaskEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val content: String,
+    val dayKey: String,
+    val sortOrder: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val archivedAt: Long? = null,
+)
+
+@Entity(
     tableName = "categories",
     indices = [Index(value = ["name"], unique = true)],
 )

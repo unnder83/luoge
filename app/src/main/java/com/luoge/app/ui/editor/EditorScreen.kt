@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import com.luoge.app.ui.LuogeViewModel
 import com.luoge.app.ui.components.LuogeTopBar
 import com.luoge.app.ui.components.color
 import com.luoge.app.ui.theme.Border
+import com.luoge.app.ui.theme.Success
 import com.luoge.app.ui.theme.Surface2
 import com.luoge.app.ui.theme.TextPrimary
 import com.luoge.app.ui.theme.TextSecondary
@@ -54,28 +56,66 @@ fun EditorScreen(
     viewModel: LuogeViewModel,
     onBack: () -> Unit,
 ) {
-    val storedTask by remember(taskId) { viewModel.task(taskId) }
+    val task by remember(taskId) { viewModel.task(taskId) }
         .collectAsStateWithLifecycle(initialValue = null)
-    val task = storedTask
+    val current = task ?: return
 
-    if (task == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("这条事项已经不存在", color = TextSecondary)
-        }
-        return
+    EditorBody(
+        storageKey = "quadrant-${current.id}",
+        initialContent = current.content,
+        title = "编辑事项",
+        quadrantId = current.quadrant,
+        dailyArchived = false,
+        onTextChange = { viewModel.updateTaskText(current.id, it) },
+        onQuadrantChange = { viewModel.moveTaskFromEditor(current.id, it) },
+        onRestoreDaily = null,
+        onBack = onBack,
+    )
+}
+
+@Composable
+fun DailyEditorScreen(
+    taskId: Long,
+    viewModel: LuogeViewModel,
+    onBack: () -> Unit,
+) {
+    val task by remember(taskId) { viewModel.dailyTask(taskId) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val current = task ?: return
+
+    EditorBody(
+        storageKey = "daily-${current.id}",
+        initialContent = current.content,
+        title = "编辑今日事项",
+        quadrantId = null,
+        dailyArchived = current.archivedAt != null,
+        onTextChange = { viewModel.updateDailyTaskText(current.id, it) },
+        onQuadrantChange = null,
+        onRestoreDaily = { viewModel.toggleDailyArchive(current.id) },
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun EditorBody(
+    storageKey: String,
+    initialContent: String,
+    title: String,
+    quadrantId: Int?,
+    dailyArchived: Boolean,
+    onTextChange: (String) -> Unit,
+    onQuadrantChange: ((Quadrant) -> Unit)?,
+    onRestoreDaily: (() -> Unit)?,
+    onBack: () -> Unit,
+) {
+    var content by rememberSaveable(storageKey) { mutableStateOf(initialContent) }
+    var selectedQuadrantId by rememberSaveable(storageKey) {
+        mutableIntStateOf(quadrantId ?: 0)
     }
-
-    var content by rememberSaveable(task.id) { mutableStateOf(task.content) }
-    var quadrantId by rememberSaveable(task.id) { mutableIntStateOf(task.quadrant) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(task.id) {
+    LaunchedEffect(storageKey) {
         focusRequester.requestFocus()
         keyboardController?.show()
     }
@@ -91,7 +131,7 @@ fun EditorScreen(
                 .imePadding(),
         ) {
             LuogeTopBar(
-                title = "编辑事项",
+                title = title,
                 subtitle = "修改会即时写入本机",
                 onBack = onBack,
             )
@@ -112,7 +152,7 @@ fun EditorScreen(
                     value = content,
                     onValueChange = {
                         content = it
-                        viewModel.updateTaskText(task.id, it)
+                        onTextChange(it)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,48 +184,74 @@ fun EditorScreen(
                     },
                 )
 
-                Text(
-                    text = "所在象限",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Quadrant.entries.forEach { quadrant ->
-                        val selected = quadrantId == quadrant.id
-                        val tint = quadrant.color()
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .background(
-                                    color = if (selected) tint.copy(alpha = 0.13f) else Surface2,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) tint.copy(alpha = 0.6f) else Border,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .clickable {
-                                    if (quadrantId != quadrant.id) {
-                                        quadrantId = quadrant.id
-                                        viewModel.moveTaskFromEditor(task.id, quadrant)
+                if (quadrantId != null && onQuadrantChange != null) {
+                    Text(
+                        text = "所在象限",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Quadrant.entries.forEach { quadrant ->
+                            val selected = selectedQuadrantId == quadrant.id
+                            val tint = quadrant.color()
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(
+                                        color = if (selected) tint.copy(alpha = 0.13f) else Surface2,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) tint.copy(alpha = 0.6f) else Border,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable {
+                                        if (selectedQuadrantId != quadrant.id) {
+                                            selectedQuadrantId = quadrant.id
+                                            onQuadrantChange(quadrant)
+                                        }
                                     }
-                                }
-                                .padding(horizontal = 3.dp, vertical = 11.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                                    .padding(horizontal = 3.dp, vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = quadrant.compactLabel,
+                                    color = if (selected) tint else TextSecondary,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (dailyArchived && onRestoreDaily != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "已归档，仍保留在今天的列表里",
+                            color = TextTertiary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRestoreDaily) {
                             Text(
-                                text = quadrant.compactLabel,
-                                color = if (selected) tint else TextSecondary,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
+                                text = "恢复",
+                                color = Success,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }

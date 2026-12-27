@@ -65,14 +65,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.luoge.app.data.local.CategoryEntity
+import com.luoge.app.data.local.DailyTaskEntity
 import com.luoge.app.data.local.ShortcutItemEntity
 import com.luoge.app.data.local.TaskEntity
 import com.luoge.app.model.Quadrant
+import com.luoge.app.model.TaskDestination
 import com.luoge.app.ui.PendingPlacement
 import com.luoge.app.ui.components.color
 import com.luoge.app.ui.displayName
@@ -87,14 +90,13 @@ import com.luoge.app.ui.theme.Surface3
 import com.luoge.app.ui.theme.TextPrimary
 import com.luoge.app.ui.theme.TextSecondary
 import com.luoge.app.ui.theme.TextTertiary
+import com.luoge.app.ui.theme.TodayAccent
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
 internal fun HomeTopBar(
-    archivedCount: Int,
-    onOpenArchive: () -> Unit,
 ) {
     val dateText = remember {
         LocalDateTime.now().format(
@@ -122,46 +124,6 @@ internal fun HomeTopBar(
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
             )
-        }
-        Box(
-            modifier = Modifier
-                .heightIn(min = 42.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .clickable(role = Role.Button, onClick = onOpenArchive)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = "▣",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                )
-                Text(
-                    text = "归档",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (archivedCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Surface3)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = archivedCount.toString(),
-                            color = TextPrimary,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -208,7 +170,7 @@ internal fun QuickPoolDock(
                         .weight(1f),
                 )
                 Text(
-                    text = "点一个象限放入",
+                    text = "点象限或今日待办放入",
                     color = TextSecondary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 8.dp),
@@ -301,7 +263,7 @@ internal fun QuickPoolPanel(
     categories: List<CategoryEntity>,
     selectedCategoryId: Long,
     shortcuts: List<ShortcutItemEntity>,
-    lockedQuadrant: Quadrant?,
+    lockedDestination: TaskDestination?,
     onSelectCategory: (Long) -> Unit,
     onOpenManager: () -> Unit,
     onShortcutClick: (ShortcutItemEntity) -> Unit,
@@ -326,15 +288,23 @@ internal fun QuickPoolPanel(
                     .padding(start = 14.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (lockedQuadrant != null) {
+                if (lockedDestination != null) {
+                    val targetColor = when (lockedDestination) {
+                        is TaskDestination.Quadrant -> lockedDestination.quadrant.color()
+                        TaskDestination.Today -> TodayAccent
+                    }
+                    val targetLabel = when (lockedDestination) {
+                        is TaskDestination.Quadrant -> lockedDestination.quadrant.label
+                        TaskDestination.Today -> "今日待办"
+                    }
                     Box(
                         Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(lockedQuadrant.color()),
+                            .background(targetColor),
                     )
                     Text(
-                        text = "添加到：${lockedQuadrant.label}",
+                        text = "添加到：$targetLabel",
                         color = TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -815,8 +785,11 @@ private fun QuadrantCard(
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     items(tasks, key = { it.id }) { task ->
-                        TaskCard(
-                            task = task,
+                        SwipeableTaskCard(
+                            itemId = task.id,
+                            content = task.content,
+                            archived = false,
+                            compact = false,
                             revealed = revealedTaskId == task.id,
                             onRevealChange = { open ->
                                 onReveal(if (open) task.id else null)
@@ -882,8 +855,12 @@ private fun QuadrantCard(
 }
 
 @Composable
-private fun TaskCard(
-    task: TaskEntity,
+internal fun SwipeableTaskCard(
+    itemId: Long,
+    content: String,
+    archived: Boolean,
+    compact: Boolean,
+    draggable: Boolean = true,
     revealed: Boolean,
     onRevealChange: (Boolean) -> Unit,
     onEdit: () -> Unit,
@@ -896,7 +873,7 @@ private fun TaskCard(
 ) {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    var progress by remember { mutableFloatStateOf(if (revealed) 1f else 0f) }
+    var progress by remember(itemId) { mutableFloatStateOf(if (revealed) 1f else 0f) }
     var dragging by remember { mutableStateOf(false) }
     var traySwipe by remember { mutableFloatStateOf(0f) }
 
@@ -925,7 +902,7 @@ private fun TaskCard(
                             }
                         },
                         onDragEnd = {
-                            if (revealed && traySwipe < -28f) onRevealChange(false)
+                            if (revealed && traySwipe > 28f) onRevealChange(false)
                             traySwipe = 0f
                         },
                         onDragCancel = { traySwipe = 0f },
@@ -954,7 +931,12 @@ private fun TaskCard(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("归档", color = Success, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (archived) "恢复" else "归档",
+                    color = Success,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             Box(
                 modifier = Modifier
@@ -973,22 +955,22 @@ private fun TaskCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 46.dp)
+                .heightIn(min = if (compact) 40.dp else 46.dp)
                 .onGloballyPositioned { coordinates = it }
                 .graphicsLayer {
-                    translationX = progress * widthPx
+                    translationX = -progress * widthPx
                     alpha = if (dragging) 0.28f else 1f
                 }
-                .pointerInput(task.id) {
+                .pointerInput(itemId) {
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, dragAmount ->
                             if (dragging) return@detectHorizontalDragGestures
                             change.consume()
-                            progress = (progress + dragAmount / widthPx).coerceIn(0f, 1f)
+                            progress = (progress - dragAmount / widthPx).coerceIn(0f, 1f)
                         },
                         onDragEnd = {
                             if (dragging) return@detectHorizontalDragGestures
-                            val shouldOpen = progress >= 0.36f
+                            val shouldOpen = progress >= 0.24f
                             progress = if (shouldOpen) 1f else 0f
                             onRevealChange(shouldOpen)
                         },
@@ -997,29 +979,35 @@ private fun TaskCard(
                         },
                     )
                 }
-                .pointerInput(task.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { local ->
-                            dragging = true
-                            onRevealChange(false)
-                            val root = coordinates?.localToRoot(local) ?: Offset.Zero
-                            onDragStart(root)
-                        },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            onDrag(amount)
-                        },
-                        onDragEnd = {
-                            dragging = false
-                            onDragEnd()
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            onDragCancel()
-                        },
-                    )
-                },
-            color = Surface2,
+                .then(
+                    if (draggable) {
+                        Modifier.pointerInput(itemId) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { local ->
+                                    dragging = true
+                                    onRevealChange(false)
+                                    val root = coordinates?.localToRoot(local) ?: Offset.Zero
+                                    onDragStart(root)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    onDrag(amount)
+                                },
+                                onDragEnd = {
+                                    dragging = false
+                                    onDragEnd()
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    onDragCancel()
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+            color = if (archived) Color(0xFF181E28) else Surface2,
             shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
         ) {
@@ -1029,23 +1017,42 @@ private fun TaskCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 34.dp, height = 46.dp)
+                        .size(width = 34.dp, height = if (compact) 40.dp else 46.dp)
                         .clickable(role = Role.Button) {
                             onRevealChange(false)
                             onArchive()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .border(1.5.dp, TextTertiary, CircleShape),
-                    )
+                    if (archived) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(Success.copy(alpha = 0.16f))
+                                .border(1.5.dp, Success, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "✓",
+                                color = Success,
+                                fontSize = 9.sp,
+                                lineHeight = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .border(1.5.dp, TextTertiary, CircleShape),
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 46.dp)
+                        .heightIn(min = if (compact) 40.dp else 46.dp)
                         .clickable(role = Role.Button) {
                             onRevealChange(false)
                             onEdit()
@@ -1054,18 +1061,23 @@ private fun TaskCard(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        text = task.content.displayName(),
-                        color = if (task.content.isBlank()) TextTertiary else TextPrimary,
+                        text = content.displayName(),
+                        color = when {
+                            archived -> TextTertiary
+                            content.isBlank() -> TextTertiary
+                            else -> TextPrimary
+                        },
                         fontSize = 12.5.sp,
                         lineHeight = 16.5.sp,
                         fontWeight = FontWeight.Medium,
+                        textDecoration = if (archived) TextDecoration.LineThrough else null,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(width = 34.dp, height = 46.dp)
+                        .size(width = 34.dp, height = if (compact) 40.dp else 46.dp)
                         .clickable(role = Role.Button) {
                             onRevealChange(false)
                             onDelete()

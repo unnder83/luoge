@@ -16,6 +16,15 @@ enum class Quadrant(
 }
 
 enum class UndoKind {
-    Archive,
-    Delete,
+    QuadrantArchive,
+    QuadrantDelete,
+    DailyArchive,
+    DailyDelete,
+    ArchivedBinDelete,
+}
+
+sealed interface TaskDestination {
+    data class Quadrant(val quadrant: com.luoge.app.model.Quadrant) : TaskDestination
+
+    data object Today : TaskDestination
 }

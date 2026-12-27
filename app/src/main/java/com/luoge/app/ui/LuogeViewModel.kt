@@ -5,11 +5,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.luoge.app.LuogeApplication
 import com.luoge.app.data.local.CategoryEntity
+import com.luoge.app.data.local.DailyTaskEntity
 import com.luoge.app.data.local.ShortcutItemEntity
 import com.luoge.app.data.local.TaskEntity
 import com.luoge.app.model.Quadrant
+import com.luoge.app.model.TaskDestination
 import com.luoge.app.model.UndoKind
+import java.time.LocalDate
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +36,17 @@ data class FeedbackState(
     val message: String,
     val undoKind: UndoKind? = null,
     val task: TaskEntity? = null,
+    val dailyTask: DailyTaskEntity? = null,
+    val tasks: List<TaskEntity> = emptyList(),
 )
 
+private data class TextSaveRequest(
+    val taskId: Long,
+    val content: String,
+    val daily: Boolean,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class LuogeViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = (application as LuogeApplication).repository
 
@@ -59,6 +74,17 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList(),
     )
 
+    private val _todayKey = MutableStateFlow(LocalDate.now().toString())
+    val todayKey: StateFlow<String> = _todayKey.asStateFlow()
+
+    val dailyTasks: StateFlow<List<DailyTaskEntity>> = _todayKey
+        .flatMapLatest { repository.dailyTasks(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
     private val _selectedCategoryId = MutableStateFlow(repository.selectedCategoryId)
     val selectedCategoryId: StateFlow<Long> = _selectedCategoryId.asStateFlow()
 
@@ -68,7 +94,7 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
     private val _feedback = MutableStateFlow<FeedbackState?>(null)
     val feedback: StateFlow<FeedbackState?> = _feedback.asStateFlow()
 
-    private val textSaveRequests = Channel<Pair<Long, String>>(Channel.UNLIMITED)
+    private val textSaveRequests = Channel<TextSaveRequest>(Channel.UNLIMITED)
     private var feedbackCounter = 0L
 
     init {
@@ -91,38 +117,53 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            for ((taskId, content) in textSaveRequests) {
-                repository.updateTaskText(taskId, content)
+            for (request in textSaveRequests) {
+                if (request.daily) {
+                    repository.updateDailyTaskText(request.taskId, request.content)
+                } else {
+                    repository.updateTaskText(request.taskId, request.content)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            while (true) {
+                delay(30_000)
+                _todayKey.value = LocalDate.now().toString()
             }
         }
     }
 
     fun task(taskId: Long) = repository.task(taskId)
 
+    fun dailyTask(taskId: Long) = repository.dailyTask(taskId)
+
     fun chooseCategory(categoryId: Long) {
         _selectedCategoryId.value = categoryId
         repository.selectedCategoryId = categoryId
     }
 
-    fun addShortcutToQuadrant(item: ShortcutItemEntity, quadrant: Quadrant) {
+    fun addShortcutToDestination(item: ShortcutItemEntity, destination: TaskDestination) {
         viewModelScope.launch {
-            repository.addTask(
-                rawContent = item.name,
-                quadrant = quadrant.id,
+            addToDestination(
+                content = item.name,
+                destination = destination,
                 shortcutId = item.id,
+                saveAsShortcutInCategoryId = null,
             )
         }
     }
 
-    fun addFreeTextToQuadrant(
+    fun addFreeTextToDestination(
         content: String,
-        quadrant: Quadrant,
+        destination: TaskDestination,
         saveAsShortcutInCategoryId: Long?,
     ) {
         viewModelScope.launch {
-            repository.addTask(
-                rawContent = content,
-                quadrant = quadrant.id,
+            addToDestination(
+                content = content,
+                destination = destination,
+                shortcutId = null,
                 saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
             )
         }
@@ -145,21 +186,35 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         _pendingPlacement.value = null
     }
 
-    fun placePending(quadrant: Quadrant) {
+    fun placePending(destination: TaskDestination) {
         val pending = _pendingPlacement.value ?: return
         _pendingPlacement.value = null
         viewModelScope.launch {
-            repository.addTask(
-                rawContent = pending.content,
-                quadrant = quadrant.id,
+            addToDestination(
+                content = pending.content,
+                destination = destination,
                 shortcutId = pending.shortcutId,
                 saveAsShortcutInCategoryId = pending.saveAsShortcutInCategoryId,
             )
         }
     }
 
+    fun copyTaskToToday(content: String) {
+        if (content.isBlank()) return
+        viewModelScope.launch {
+            repository.addDailyTask(
+                rawContent = content,
+                dayKey = _todayKey.value,
+            )
+        }
+    }
+
     fun updateTaskText(taskId: Long, content: String) {
-        textSaveRequests.trySend(taskId to content)
+        textSaveRequests.trySend(TextSaveRequest(taskId, content, daily = false))
+    }
+
+    fun updateDailyTaskText(taskId: Long, content: String) {
+        textSaveRequests.trySend(TextSaveRequest(taskId, content, daily = true))
     }
 
     fun moveTask(taskId: Long, quadrant: Quadrant) {
@@ -177,7 +232,7 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
             val archived = repository.archiveTask(taskId) ?: return@launch
             emitFeedback(
                 message = "已归档「${archived.content.displayName()}」",
-                undoKind = UndoKind.Archive,
+                undoKind = UndoKind.QuadrantArchive,
                 task = archived,
             )
         }
@@ -188,8 +243,36 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
             val deleted = repository.deleteTask(taskId) ?: return@launch
             emitFeedback(
                 message = "已删除「${deleted.content.displayName()}」",
-                undoKind = UndoKind.Delete,
+                undoKind = UndoKind.QuadrantDelete,
                 task = deleted,
+            )
+        }
+    }
+
+    fun toggleDailyArchive(taskId: Long) {
+        viewModelScope.launch {
+            val task = repository.dailyTask(taskId).first() ?: return@launch
+            if (task.archivedAt == null) {
+                val archived = repository.archiveDailyTask(taskId) ?: return@launch
+                emitFeedback(
+                    message = "已归档「${archived.content.displayName()}」",
+                    undoKind = UndoKind.DailyArchive,
+                    dailyTask = archived,
+                )
+            } else {
+                val restored = repository.restoreDailyTask(taskId) ?: return@launch
+                emitFeedback("已恢复「${restored.content.displayName()}」")
+            }
+        }
+    }
+
+    fun deleteDailyTask(taskId: Long) {
+        viewModelScope.launch {
+            val deleted = repository.deleteDailyTask(taskId) ?: return@launch
+            emitFeedback(
+                message = "已删除「${deleted.content.displayName()}」",
+                undoKind = UndoKind.DailyDelete,
+                dailyTask = deleted,
             )
         }
     }
@@ -201,14 +284,49 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearAllArchived() {
+        viewModelScope.launch {
+            val deleted = repository.deleteAllArchivedTasks()
+            if (deleted.isEmpty()) return@launch
+            emitFeedback(
+                message = "已清空 ${deleted.size} 条归档",
+                undoKind = UndoKind.ArchivedBinDelete,
+                tasks = deleted,
+            )
+        }
+    }
+
+    fun clearSelectedArchived(taskIds: Set<Long>) {
+        if (taskIds.isEmpty()) return
+        viewModelScope.launch {
+            val deleted = repository.deleteArchivedTasks(taskIds)
+            if (deleted.isEmpty()) return@launch
+            emitFeedback(
+                message = "已清空 ${deleted.size} 条归档",
+                undoKind = UndoKind.ArchivedBinDelete,
+                tasks = deleted,
+            )
+        }
+    }
+
     fun undoFeedback(token: Long) {
         val feedback = _feedback.value?.takeIf { it.token == token } ?: return
         _feedback.value = null
-        val task = feedback.task ?: return
         viewModelScope.launch {
             when (feedback.undoKind) {
-                UndoKind.Archive -> repository.restoreTask(task.id)
-                UndoKind.Delete -> repository.reinsertTask(task)
+                UndoKind.QuadrantArchive -> feedback.task?.let {
+                    repository.restoreTask(it.id)
+                }
+                UndoKind.QuadrantDelete -> feedback.task?.let {
+                    repository.reinsertTask(it)
+                }
+                UndoKind.DailyArchive -> feedback.dailyTask?.let {
+                    repository.restoreDailyTask(it.id)
+                }
+                UndoKind.DailyDelete -> feedback.dailyTask?.let {
+                    repository.reinsertDailyTask(it)
+                }
+                UndoKind.ArchivedBinDelete -> repository.reinsertTasks(feedback.tasks)
                 null -> Unit
             }
         }
@@ -264,10 +382,34 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun addToDestination(
+        content: String,
+        destination: TaskDestination,
+        shortcutId: Long?,
+        saveAsShortcutInCategoryId: Long?,
+    ) {
+        when (destination) {
+            is TaskDestination.Quadrant -> repository.addTask(
+                rawContent = content,
+                quadrant = destination.quadrant.id,
+                shortcutId = shortcutId,
+                saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
+            )
+            TaskDestination.Today -> repository.addDailyTask(
+                rawContent = content,
+                dayKey = _todayKey.value,
+                shortcutId = shortcutId,
+                saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
+            )
+        }
+    }
+
     private fun emitFeedback(
         message: String,
         undoKind: UndoKind? = null,
         task: TaskEntity? = null,
+        dailyTask: DailyTaskEntity? = null,
+        tasks: List<TaskEntity> = emptyList(),
     ) {
         feedbackCounter += 1
         _feedback.value = FeedbackState(
@@ -275,6 +417,8 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
             message = message,
             undoKind = undoKind,
             task = task,
+            dailyTask = dailyTask,
+            tasks = tasks,
         )
     }
 }

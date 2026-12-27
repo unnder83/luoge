@@ -2,6 +2,7 @@ package com.luoge.app.data
 
 import androidx.room.withTransaction
 import com.luoge.app.data.local.CategoryEntity
+import com.luoge.app.data.local.DailyTaskEntity
 import com.luoge.app.data.local.LuogeDatabase
 import com.luoge.app.data.local.ShortcutItemEntity
 import com.luoge.app.data.local.TaskEntity
@@ -12,6 +13,7 @@ class LuogeRepository(
     private val preferences: AppPreferences,
 ) {
     private val taskDao = database.taskDao()
+    private val dailyTaskDao = database.dailyTaskDao()
     private val categoryDao = database.categoryDao()
     private val shortcutDao = database.shortcutDao()
 
@@ -27,6 +29,11 @@ class LuogeRepository(
         }
 
     fun task(taskId: Long): Flow<TaskEntity?> = taskDao.observeById(taskId)
+
+    fun dailyTasks(dayKey: String): Flow<List<DailyTaskEntity>> =
+        dailyTaskDao.observeForDay(dayKey)
+
+    fun dailyTask(taskId: Long): Flow<DailyTaskEntity?> = dailyTaskDao.observeById(taskId)
 
     fun shortcuts(categoryId: Long): Flow<List<ShortcutItemEntity>> =
         shortcutDao.observeForCategory(categoryId)
@@ -80,30 +87,53 @@ class LuogeRepository(
                 ),
             )
 
-            if (shortcutId != null) {
-                shortcutDao.markUsed(shortcutId, now)
-            }
+            recordShortcutUse(
+                content = content,
+                now = now,
+                shortcutId = shortcutId,
+                saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
+            )
+            id
+        }
+    }
 
-            if (saveAsShortcutInCategoryId != null && shortcutDao.getById(shortcutId ?: -1L) == null) {
-                val existing = shortcutDao.findInCategory(saveAsShortcutInCategoryId, content)
-                if (existing == null) {
-                    shortcutDao.insert(
-                        ShortcutItemEntity(
-                            categoryId = saveAsShortcutInCategoryId,
-                            name = content,
-                            createdAt = now,
-                        ),
-                    )
-                } else {
-                    shortcutDao.markUsed(existing.id, now)
-                }
-            }
+    suspend fun addDailyTask(
+        rawContent: String,
+        dayKey: String,
+        shortcutId: Long? = null,
+        saveAsShortcutInCategoryId: Long? = null,
+    ): Long? {
+        val content = rawContent.trim()
+        if (content.isEmpty()) return null
+
+        return database.withTransaction {
+            val now = System.currentTimeMillis()
+            val sortOrder = (dailyTaskDao.minimumSortOrder(dayKey) ?: 0L) - 1L
+            val id = dailyTaskDao.insert(
+                DailyTaskEntity(
+                    content = content,
+                    dayKey = dayKey,
+                    sortOrder = sortOrder,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+            recordShortcutUse(
+                content = content,
+                now = now,
+                shortcutId = shortcutId,
+                saveAsShortcutInCategoryId = saveAsShortcutInCategoryId,
+            )
             id
         }
     }
 
     suspend fun updateTaskText(taskId: Long, content: String) {
         taskDao.updateContent(taskId, content, System.currentTimeMillis())
+    }
+
+    suspend fun updateDailyTaskText(taskId: Long, content: String) {
+        dailyTaskDao.updateContent(taskId, content, System.currentTimeMillis())
     }
 
     suspend fun moveTask(taskId: Long, targetQuadrant: Int) {
@@ -150,6 +180,63 @@ class LuogeRepository(
 
     suspend fun reinsertTask(task: TaskEntity) {
         taskDao.insert(task)
+    }
+
+    suspend fun archiveDailyTask(taskId: Long): DailyTaskEntity? {
+        return database.withTransaction {
+            val task = dailyTaskDao.getById(taskId) ?: return@withTransaction null
+            if (task.archivedAt != null) return@withTransaction task
+            val now = System.currentTimeMillis()
+            dailyTaskDao.updateArchivedAt(taskId, now, now)
+            task.copy(archivedAt = now, updatedAt = now)
+        }
+    }
+
+    suspend fun restoreDailyTask(taskId: Long): DailyTaskEntity? {
+        return database.withTransaction {
+            val task = dailyTaskDao.getById(taskId) ?: return@withTransaction null
+            if (task.archivedAt == null) return@withTransaction task
+            val now = System.currentTimeMillis()
+            dailyTaskDao.updateArchivedAt(taskId, null, now)
+            task.copy(archivedAt = null, updatedAt = now)
+        }
+    }
+
+    suspend fun deleteDailyTask(taskId: Long): DailyTaskEntity? {
+        return database.withTransaction {
+            val task = dailyTaskDao.getById(taskId) ?: return@withTransaction null
+            dailyTaskDao.deleteById(taskId)
+            task
+        }
+    }
+
+    suspend fun reinsertDailyTask(task: DailyTaskEntity) {
+        dailyTaskDao.insert(task)
+    }
+
+    suspend fun deleteAllArchivedTasks(): List<TaskEntity> {
+        return database.withTransaction {
+            val archived = taskDao.getArchived()
+            archived.forEach { taskDao.deleteById(it.id) }
+            archived
+        }
+    }
+
+    suspend fun deleteArchivedTasks(taskIds: Set<Long>): List<TaskEntity> {
+        if (taskIds.isEmpty()) return emptyList()
+        return database.withTransaction {
+            val deleted = taskIds.mapNotNull { taskDao.getById(it) }
+                .filter { it.archivedAt != null }
+            deleted.forEach { taskDao.deleteById(it.id) }
+            deleted
+        }
+    }
+
+    suspend fun reinsertTasks(tasks: List<TaskEntity>) {
+        if (tasks.isEmpty()) return
+        database.withTransaction {
+            tasks.forEach { taskDao.insert(it) }
+        }
     }
 
     suspend fun addCategory(rawName: String): Boolean {
@@ -214,6 +301,32 @@ class LuogeRepository(
 
     suspend fun deleteShortcut(shortcutId: Long) {
         shortcutDao.deleteById(shortcutId)
+    }
+
+    private suspend fun recordShortcutUse(
+        content: String,
+        now: Long,
+        shortcutId: Long?,
+        saveAsShortcutInCategoryId: Long?,
+    ) {
+        if (shortcutId != null) {
+            shortcutDao.markUsed(shortcutId, now)
+        }
+
+        if (saveAsShortcutInCategoryId != null && shortcutId == null) {
+            val existing = shortcutDao.findInCategory(saveAsShortcutInCategoryId, content)
+            if (existing == null) {
+                shortcutDao.insert(
+                    ShortcutItemEntity(
+                        categoryId = saveAsShortcutInCategoryId,
+                        name = content,
+                        createdAt = now,
+                    ),
+                )
+            } else {
+                shortcutDao.markUsed(existing.id, now)
+            }
+        }
     }
 
     private companion object {
