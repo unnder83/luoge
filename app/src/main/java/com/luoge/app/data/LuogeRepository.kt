@@ -232,6 +232,17 @@ class LuogeRepository(
         }
     }
 
+    suspend fun restoreArchivedTasks(taskIds: Set<Long>): List<TaskEntity> {
+        if (taskIds.isEmpty()) return emptyList()
+        return database.withTransaction {
+            val now = System.currentTimeMillis()
+            val restored = taskIds.mapNotNull { taskDao.getById(it) }
+                .filter { it.archivedAt != null }
+            restored.forEach { taskDao.updateArchivedAt(it.id, null, now) }
+            restored.map { it.copy(archivedAt = null, updatedAt = now) }
+        }
+    }
+
     suspend fun reinsertTasks(tasks: List<TaskEntity>) {
         if (tasks.isEmpty()) return
         database.withTransaction {

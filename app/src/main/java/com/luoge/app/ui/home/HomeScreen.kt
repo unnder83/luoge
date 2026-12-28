@@ -262,6 +262,7 @@ fun HomeScreen(
                             onPreviousDay = { viewModel.shiftSelectedDay(-1) },
                             onNextDay = { viewModel.shiftSelectedDay(1) },
                             onReturnToday = viewModel::selectToday,
+                            onSelectDay = viewModel::selectDay,
                             onAdd = {
                                 revealedTaskId = null
                                 revealedDailyTaskId = null

@@ -20,10 +20,20 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,15 +50,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.luoge.app.data.local.DailyTaskEntity
 import com.luoge.app.ui.theme.Border
+import com.luoge.app.ui.theme.Background
+import com.luoge.app.ui.theme.Surface2
 import com.luoge.app.ui.theme.Surface
 import com.luoge.app.ui.theme.TextPrimary
 import com.luoge.app.ui.theme.TextSecondary
 import com.luoge.app.ui.theme.TextTertiary
 import com.luoge.app.ui.theme.TodayAccent
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TodayPanel(
     modifier: Modifier,
@@ -63,6 +78,7 @@ internal fun TodayPanel(
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
     onReturnToday: () -> Unit,
+    onSelectDay: (String) -> Unit,
     onAdd: () -> Unit,
     onPlacePending: () -> Unit,
     onEditTask: (Long) -> Unit,
@@ -107,6 +123,7 @@ internal fun TodayPanel(
     }
     val listState = rememberLazyListState()
     val topTaskId = tasks.firstOrNull()?.id
+    var showCalendar by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(topTaskId) {
         if (topTaskId != null) listState.scrollToItem(0)
@@ -155,12 +172,17 @@ internal fun TodayPanel(
                         modifier = Modifier.padding(start = 6.dp),
                     )
                     Text(
-                        text = dateLabel,
+                        text = "$dateLabel ▾",
                         color = TodayAccent.copy(alpha = 0.82f),
                         fontSize = 9.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp),
+                        modifier = Modifier
+                            .padding(start = 5.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(TodayAccent.copy(alpha = 0.09f))
+                            .clickable(role = Role.Button) { showCalendar = true }
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
                     )
                     if (tasks.isNotEmpty()) {
                         Text(
@@ -314,6 +336,62 @@ internal fun TodayPanel(
                         .clickable(onClick = onPlacePending),
                 )
             }
+        }
+    }
+
+    if (showCalendar) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedDate
+                ?.atStartOfDay(ZoneOffset.UTC)
+                ?.toInstant()
+                ?.toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCalendar = false },
+            colors = DatePickerDefaults.colors(
+                containerColor = Surface2,
+                titleContentColor = TextPrimary,
+                headlineContentColor = TextPrimary,
+                weekdayContentColor = TextSecondary,
+                subheadContentColor = TextSecondary,
+                navigationContentColor = TextSecondary,
+                yearContentColor = TextSecondary,
+                currentYearContentColor = TodayAccent,
+                selectedYearContentColor = Background,
+                selectedYearContainerColor = TodayAccent,
+                dayContentColor = TextPrimary,
+                selectedDayContentColor = Background,
+                selectedDayContainerColor = TodayAccent,
+                todayContentColor = TodayAccent,
+                todayDateBorderColor = TodayAccent,
+            ),
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedMillis = pickerState.selectedDateMillis
+                        if (selectedMillis != null) {
+                            val key = Instant.ofEpochMilli(selectedMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .toString()
+                            onSelectDay(key)
+                        }
+                        showCalendar = false
+                    },
+                ) {
+                    Text("选择", color = TodayAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCalendar = false }) {
+                    Text("取消", color = TextSecondary)
+                }
+            },
+        ) {
+            DatePicker(
+                state = pickerState,
+                showModeToggle = false,
+            )
         }
     }
 }

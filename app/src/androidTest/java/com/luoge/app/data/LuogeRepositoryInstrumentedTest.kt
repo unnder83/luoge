@@ -191,6 +191,14 @@ class LuogeRepositoryInstrumentedTest {
         repository.archiveTask(secondId)
         repository.archiveTask(thirdId)
 
+        val restoredSelected = repository.restoreArchivedTasks(setOf(firstId, thirdId))
+        assertEquals(setOf(firstId, thirdId), restoredSelected.map { it.id }.toSet())
+        assertEquals(setOf(firstId, thirdId), repository.activeTasks.first().map { it.id }.toSet())
+        assertEquals(listOf(secondId), repository.archivedTasks.first().map { it.id })
+
+        repository.archiveTask(firstId)
+        repository.archiveTask(thirdId)
+
         val selectedDeleted = repository.deleteArchivedTasks(setOf(firstId, thirdId))
         assertEquals(setOf(firstId, thirdId), selectedDeleted.map { it.id }.toSet())
         assertEquals(listOf(secondId), repository.archivedTasks.first().map { it.id })

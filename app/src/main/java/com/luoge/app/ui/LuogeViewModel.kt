@@ -334,6 +334,15 @@ class LuogeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun restoreSelectedArchived(taskIds: Set<Long>) {
+        if (taskIds.isEmpty()) return
+        viewModelScope.launch {
+            val restored = repository.restoreArchivedTasks(taskIds)
+            if (restored.isEmpty()) return@launch
+            emitFeedback("已恢复 ${restored.size} 条归档")
+        }
+    }
+
     fun undoFeedback(token: Long) {
         val feedback = _feedback.value?.takeIf { it.token == token } ?: return
         _feedback.value = null

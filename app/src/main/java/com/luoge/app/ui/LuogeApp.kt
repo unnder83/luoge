@@ -1,6 +1,8 @@
 package com.luoge.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -58,6 +60,15 @@ fun LuogeApp(viewModel: LuogeViewModel = viewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
 
+    fun popIfCurrent(expectedRoute: String) {
+        if (
+            navController.currentBackStackEntry?.destination?.route == expectedRoute &&
+            navController.previousBackStackEntry != null
+        ) {
+            navController.popBackStack()
+        }
+    }
+
     LaunchedEffect(feedback?.token) {
         val current = feedback ?: return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
@@ -92,14 +103,22 @@ fun LuogeApp(viewModel: LuogeViewModel = viewModel()) {
         NavHost(
             navController = navController,
             startDestination = Route.Home,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
         ) {
             composable(Route.Home) {
                 HomeScreen(
                     viewModel = viewModel,
                     onOpenTask = { navController.navigate(Route.editor(it)) },
                     onOpenDailyTask = { navController.navigate(Route.dailyEditor(it)) },
-                    onOpenArchive = { navController.navigate(Route.Archive) },
-                    onOpenShortcuts = { navController.navigate(Route.Shortcuts) },
+                    onOpenArchive = {
+                        navController.navigate(Route.Archive) { launchSingleTop = true }
+                    },
+                    onOpenShortcuts = {
+                        navController.navigate(Route.Shortcuts) { launchSingleTop = true }
+                    },
                 )
             }
             composable(
@@ -110,7 +129,7 @@ fun LuogeApp(viewModel: LuogeViewModel = viewModel()) {
                 EditorScreen(
                     taskId = taskId,
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popIfCurrent(Route.Editor) },
                 )
             }
             composable(
@@ -121,19 +140,19 @@ fun LuogeApp(viewModel: LuogeViewModel = viewModel()) {
                 DailyEditorScreen(
                     taskId = taskId,
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popIfCurrent(Route.DailyEditor) },
                 )
             }
             composable(Route.Archive) {
                 ArchiveScreen(
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popIfCurrent(Route.Archive) },
                 )
             }
             composable(Route.Shortcuts) {
                 ShortcutManagerScreen(
                     viewModel = viewModel,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popIfCurrent(Route.Shortcuts) },
                 )
             }
         }

@@ -51,6 +51,7 @@ import com.luoge.app.ui.theme.Border
 import com.luoge.app.ui.theme.BorderStrong
 import com.luoge.app.ui.theme.Danger
 import com.luoge.app.ui.theme.Surface
+import com.luoge.app.ui.theme.Success
 import com.luoge.app.ui.theme.TextPrimary
 import com.luoge.app.ui.theme.TextSecondary
 import com.luoge.app.ui.theme.TextTertiary
@@ -95,7 +96,7 @@ fun ArchiveScreen(
             LuogeTopBar(
                 title = "归档箱",
                 subtitle = when {
-                    selectionMode -> "点选要清空的事项"
+                    selectionMode -> "点选要恢复或清空的事项"
                     archived.isEmpty() -> "做完的事情会留在这里"
                     else -> "${archived.size} 条已归档"
                 },
@@ -216,6 +217,28 @@ fun ArchiveScreen(
                         )
                         Button(
                             onClick = {
+                                viewModel.restoreSelectedArchived(selectedIds)
+                                selectedIds = emptySet()
+                                selectionMode = false
+                            },
+                            enabled = selectedIds.isNotEmpty(),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Success.copy(alpha = 0.18f),
+                                contentColor = Success,
+                                disabledContainerColor = Color(0xFF202632),
+                                disabledContentColor = TextTertiary,
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selectedIds.isEmpty()) Border else Success.copy(alpha = 0.4f),
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text("恢复所选 (${selectedIds.size})", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
                                 viewModel.clearSelectedArchived(selectedIds)
                                 selectedIds = emptySet()
                                 selectionMode = false
@@ -232,6 +255,8 @@ fun ArchiveScreen(
                                 1.dp,
                                 if (selectedIds.isEmpty()) Border else Danger.copy(alpha = 0.4f),
                             ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(start = 6.dp),
                         ) {
                             Text("清空所选 (${selectedIds.size})", fontWeight = FontWeight.Bold)
                         }
@@ -335,7 +360,7 @@ private fun ArchivedTaskCard(
                 TextButton(onClick = onRestore) {
                     Text(
                         text = "恢复",
-                        color = com.luoge.app.ui.theme.Success,
+                        color = Success,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
